@@ -29,6 +29,7 @@ from .svg_export import (  # noqa: F401
     save_layers_to_files,
     save_layers_to_separate_files,
     save_single_layer_file,
+    write_layered_svg,
 )
 
 
@@ -256,12 +257,9 @@ def estimate_processing_complexity(svg_filepath):
     all_pairs = (shape_count * (shape_count - 1)) // 2
     density = (candidate_pairs / all_pairs) if all_pairs else 0.0
 
-    # Heuristic processing time model, tuned for interactive guidance only
-    # (recalibrated for the vectorized engine and minimum_layers solver).
-    eta_seconds = 0.15 + (shape_count * 0.0003) + (candidate_pairs * 0.00001)
-    if shape_count > 2000:
-        # The exact clique lower bound grows superlinearly on big graphs.
-        eta_seconds *= 1.3
+    # Heuristic processing time model, tuned for interactive guidance only:
+    # parsing scales with shapes, overlap tests and solving with pairs.
+    eta_seconds = 0.15 + (shape_count * 0.0009) + (candidate_pairs * 0.00004)
 
     if shape_count > 2000 or candidate_pairs > 400000:
         label = "Very High"
@@ -293,9 +291,11 @@ def build_flat_coloring(
     return build_flat_coloring_from_graph(graph, algorithm=algorithm, num_layers=num_layers)
 
 
-def build_flat_coloring_from_graph(graph, algorithm="minimum_layers", num_layers=None):
+def build_flat_coloring_from_graph(graph, algorithm="minimum_layers", num_layers=None, lower_bound=None):
     solver = GraphSolver()
-    return solver.solve_coloring(graph, algorithm=algorithm, use_optimizer=False, num_layers=num_layers)
+    return solver.solve_coloring(
+        graph, algorithm=algorithm, use_optimizer=False, num_layers=num_layers, lower_bound=lower_bound
+    )
 
 
 def drop_sliver_fragments(shapes, canvas_area, min_area_ratio):
@@ -322,6 +322,19 @@ def drop_sliver_fragments(shapes, canvas_area, min_area_ratio):
             )
         )
     return kept, len(shapes) - len(kept)
+
+
+def order_layers_by_paint(coloring: Dict[int, int]) -> Dict[int, int]:
+    """
+    Renumber layers so those painted earlier in the artwork come first, and
+    are exported underneath. Which shapes share a layer does not change.
+    """
+    members: Dict[int, List[int]] = defaultdict(list)
+    for shape_id, color in coloring.items():
+        members[color].append(shape_id)
+    ordered = sorted(members, key=lambda color: (sum(members[color]) / len(members[color]), color))
+    position = {color: index for index, color in enumerate(ordered)}
+    return {shape_id: position[color] for shape_id, color in coloring.items()}
 
 
 def _layer_breakdown_summary(
@@ -481,11 +494,13 @@ def run_diastasis(
             return None, None, "No shapes remain after sliver cleanup."
 
         graph = build_flat_conflict_graph(shapes, geo_engine, touch_policy=flat_touch_policy)
+        lower_bound = flat_layer_lower_bound(graph)
 
         coloring = build_flat_coloring_from_graph(
             graph,
             algorithm=flat_algorithm,
             num_layers=flat_num_layers,
+            lower_bound=lower_bound,
         )
     else:
         # For weaker systems, skip overlap area calculations unless force_k needs them.
@@ -499,9 +514,13 @@ def run_diastasis(
         # Build the weighted networkx graph
         graph = solver.build_overlap_graph(shapes, overlaps)
 
-        # Call solve_coloring with the new parameters
+        lower_bound = flat_layer_lower_bound(graph)
         coloring = solver.solve_coloring(
-            graph, algorithm=algorithm, use_optimizer=use_optimizer, num_layers=num_layers
+            graph,
+            algorithm=algorithm,
+            use_optimizer=use_optimizer,
+            num_layers=num_layers,
+            lower_bound=lower_bound,
         )
 
         # --- Identify and separate the largest shape (background) ---
@@ -525,10 +544,15 @@ def run_diastasis(
                 # bumping only the background, and often saves a layer.
                 bumped = {**coloring, largest_shape_id: max(coloring.values()) + 1}
                 candidate = bumped
+                # A real copy: networkx filters a subgraph view on every lookup.
+                rest_graph = graph.subgraph(n for n in graph.nodes() if n != largest_shape_id).copy()
+                rest_lower_bound = flat_layer_lower_bound(rest_graph)
                 if algorithm != "force_k":
-                    rest_graph = graph.subgraph(node for node in graph.nodes() if node != largest_shape_id)
                     rest_coloring = solver.solve_coloring(
-                        rest_graph, algorithm=algorithm, use_optimizer=use_optimizer
+                        rest_graph,
+                        algorithm=algorithm,
+                        use_optimizer=use_optimizer,
+                        lower_bound=rest_lower_bound,
                     )
                     if rest_coloring:
                         recolored = {
@@ -540,6 +564,7 @@ def run_diastasis(
                 coloring = candidate
                 background_separated = True
         # --- End of largest shape separation ---
+        coloring = order_layers_by_paint(coloring)
 
     num_colors = len(set(coloring.values()))
     mode_label = "Flat Complexity" if mode == "flat" else "Overlaid Complexity"
@@ -564,7 +589,6 @@ def run_diastasis(
         summary += f"Flat overlap priority: {priority_label}\n"
         if min_fragment_ratio > 0:
             summary += f"Sliver fragments dropped: {dropped_slivers} (< {min_fragment_ratio:.4%} of canvas)\n"
-        lower_bound = flat_layer_lower_bound(graph)
         summary += f"Flat minimum proven required layers: {lower_bound}\n"
         if num_colors == lower_bound:
             summary += "Layer count is provably optimal.\n"
@@ -574,12 +598,10 @@ def run_diastasis(
                 f"Flat force_k target: {flat_num_layers}\nFlat conflict pairs introduced: {conflicts}\n"
             )
     else:
-        lower_bound = flat_layer_lower_bound(graph)
         if background_separated:
             # A dedicated background layer needs chi(rest) + 1 layers, so the
             # sound bound is max(clique(G), clique(G without background) + 1).
-            rest_graph = graph.subgraph(node for node in graph.nodes() if node != largest_shape_id)
-            constrained_bound = max(lower_bound, flat_layer_lower_bound(rest_graph) + 1)
+            constrained_bound = max(lower_bound, rest_lower_bound + 1)
             summary += f"Minimum proven required layers (dedicated background): {constrained_bound}\n"
             if num_colors == lower_bound:
                 summary += "Layer count is provably optimal.\n"
