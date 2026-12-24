@@ -13,6 +13,31 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   after it, clipped to their footprint, so slight misregistration shows no
   bare paper. `--trap-order luminance|plate` picks which ink prints on top
   (default: darker over lighter). Color mode only; other modes reject it.
+- CSS `<style>` rules with tag, class and id selectors, as Illustrator writes
+  them. They used to be ignored, which put every shape on one color plate.
+- Screenshots, an example file and a rewritten manual.
+
+### Changed
+- Shapes are read as an SVG renderer paints them: a missing `fill` is black,
+  `currentColor` resolves, shapes with only a stroke become the outline of that
+  stroke, `<line>` is read, and hidden or unpainted shapes are skipped.
+- Overlaid layers are numbered in paint order, so the background is exported
+  underneath the artwork instead of on top of it.
+- Results and save buttons sit under the preview, and `Process` stays visible
+  in short windows.
+- `minimum_layers` no longer runs on a slow graph view or proves the same lower
+  bound twice. The time estimate is recalibrated.
+- The `gui` extra needs cairosvg 2.7.0 or later.
+
+### Fixed
+- Minified numbers (`translate(10-5)`) no longer fail the whole file.
+- `evenodd` holes survive export when the original path data is kept.
+- A `viewBox` that does not start at 0,0 no longer shifts the artwork.
+- Percentage sizes resolve against the canvas.
+- `<use>` keeps its place in the paint order.
+- A shape with infinite coordinates is skipped instead of failing the file.
+- `Save Layers As...` writes the file name you chose.
+- `run_gui.sh` finds a Python that has the dependencies installed.
 
 ## [0.6.0] - 2026-07-17
 
