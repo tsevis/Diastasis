@@ -2,6 +2,11 @@
 
 Diastasis separates complex SVG artwork into production-ready layers.
 
+![Color Separation: one plate per ink](docs/images/color.png)
+
+The artwork in these screenshots is [`docs/examples/sunrise.svg`](docs/examples/sunrise.svg),
+so you can reproduce them. The full guide is in [MANUAL.md](MANUAL.md).
+
 ## Features
 
 - Three separation modes:
@@ -20,7 +25,9 @@ Diastasis separates complex SVG artwork into production-ready layers.
   their original markup; original path data preserved whenever valid.
 - Broad SVG input coverage: transforms (incl. groups), `viewBox` coordinate
   spaces, compound paths with holes (`nonzero`/`evenodd`), `polyline`,
-  `defs`/`use` references, curved segments sampled accurately.
+  `defs`/`use` references, curved segments sampled accurately, CSS classes in
+  `<style>` blocks, percentages, minified numbers, stroke-only shapes. See
+  [what is not supported](MANUAL.md#svg-support).
 - Quality presets:
   - `Accurate`, `Balanced`, `Fast`.
 - Complexity estimator:
@@ -56,24 +63,32 @@ This installs the `diastasis` command. For headless use (servers, CI),
 python gui.py
 ```
 
-or:
+or `./run_gui.sh`, which finds a Python that has the dependencies installed.
+If the window does not open, see [Troubleshooting](MANUAL.md#troubleshooting).
 
-```bash
-./run_gui.sh
-```
+## Screenshots
+
+| Overlaid Complexity | Flat Complexity |
+|---|---|
+| ![Overlaid mode](docs/images/overlaid.png) | ![Flat mode](docs/images/flat.png) |
+
+`Overlaid` keeps whole shapes and shares layers between shapes that do not
+overlap, so stacking can differ from the artwork, as in the waves above.
+`Flat` cuts shapes to what is visible and keeps the artwork's look.
 
 ## Typical Workflow
 
 1. Click `Select SVG`.
 2. Choose `Quality Preset` and `Export Profile`.
 3. Click `Estimate Complexity` (recommended for heavy files).
-4. Choose mode (`Overlaid Complexity` or `Flat Complexity`).
+4. Choose mode (`Overlaid Complexity`, `Flat Complexity` or `Color Separation`).
 5. Set optional controls:
    - `Clip Shapes To Visible Boundaries`
    - `Performance Mode`
 6. Click `Process`.
 7. Export with:
    - `Save Layers As...`
+   - `Save Layers As Separate Files...`
    - `Save Clipped 1-Layer As...`
 
 ## Command Line

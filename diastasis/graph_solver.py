@@ -53,6 +53,7 @@ class GraphSolver:
         algorithm: str = "minimum_layers",
         use_optimizer: bool = False,
         num_layers: Optional[int] = None,
+        lower_bound: Optional[int] = None,
     ) -> Dict[int, int]:
         """
         Colors the graph using the specified algorithm.
@@ -63,6 +64,8 @@ class GraphSolver:
             algorithm: The coloring strategy to use.
             use_optimizer: If True, applies a local search optimization.
             num_layers: The target number of layers for 'force_k' algorithm.
+            lower_bound: clique_lower_bound(graph) if already known, so
+                minimum_layers does not search for it again.
 
         Returns:
             A dictionary mapping node IDs to their assigned color (layer).
@@ -79,7 +82,7 @@ class GraphSolver:
 
         if algorithm == "minimum_layers":
             # Refinement is built in, so use_optimizer adds nothing here.
-            return self.solve_minimum_coloring(graph)
+            return self.solve_minimum_coloring(graph, lower_bound)
 
         # Use the highly optimized greedy_color function from NetworkX.
         # Some strategies (notably deep DFS traversals) may hit Python recursion
@@ -97,7 +100,7 @@ class GraphSolver:
 
         return coloring
 
-    def solve_minimum_coloring(self, graph: nx.Graph) -> Dict[int, int]:
+    def solve_minimum_coloring(self, graph: nx.Graph, lower_bound: Optional[int] = None) -> Dict[int, int]:
         """
         Best-effort minimum coloring: portfolio of greedy strategies with
         interchange, iterated-greedy refinement, and an exact branch-and-bound
@@ -116,7 +119,8 @@ class GraphSolver:
             or graph.number_of_edges() > self.LARGE_GRAPH_EDGES
         )
 
-        lower_bound = self.clique_lower_bound(graph)
+        if lower_bound is None:
+            lower_bound = self.clique_lower_bound(graph)
         best = self._portfolio_coloring(graph, lower_bound)
 
         if self.get_num_layers(best) > lower_bound:
@@ -194,12 +198,8 @@ class GraphSolver:
         return best if best is not None else {}
 
     def _portfolio_candidates(self, graph: nx.Graph, is_large: bool):
-        # On large graphs run the near-linear strategies first: with a tight
-        # lower bound they often certify optimality before the O(n^2) DSATUR
-        # pass is ever needed.
-        if not is_large:
-            yield nx.greedy_color(graph, strategy="DSATUR")
-
+        # Near-linear strategies first: with a tight lower bound they often
+        # certify optimality before the O(n^2) DSATUR pass is ever needed.
         interchange = not is_large
         for strategy in ("largest_first", "smallest_last", "connected_sequential_bfs"):
             try:
@@ -214,8 +214,7 @@ class GraphSolver:
             random.Random(seed).shuffle(order)
             yield self._greedy_from_order(graph, order)
 
-        if is_large:
-            yield nx.greedy_color(graph, strategy="DSATUR")
+        yield nx.greedy_color(graph, strategy="DSATUR")
 
     def _greedy_from_order(self, graph: nx.Graph, order: List[int]) -> Dict[int, int]:
         """Greedy coloring that assigns each node the lowest color not used by neighbors."""

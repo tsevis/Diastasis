@@ -153,13 +153,19 @@ def shape_element_markup(shape: Shape, fill: str, path_precision: int = 3) -> Op
     original path data, original native element, or a generated path.
     All values sourced from the input SVG are escaped before re-emission.
     """
+    # Original markup only encloses the analyzed area under its own fill rule.
+    rule = str((shape.metadata or {}).get("fill-rule") or "").strip().lower()
+    native_attrs = ' fill-rule="evenodd"' if rule == "evenodd" else ""
+    offset = (shape.metadata or {}).get("canvas-offset")
+    if offset:
+        native_attrs += f' transform="translate({offset[0]:g} {offset[1]:g})"'
     if shape.d_attribute:
-        return f'<path d={_attr(shape.d_attribute)} fill={_attr(fill)} stroke="none"/>'
+        return f'<path d={_attr(shape.d_attribute)} fill={_attr(fill)}{native_attrs} stroke="none"/>'
 
     native = getattr(shape, "native_shape", None)
     if native and native.get("attrs"):
         attrs = " ".join(f"{name}={_attr(value)}" for name, value in native["attrs"].items())
-        return f'<{native["tag"]} {attrs} fill={_attr(fill)} stroke="none"/>'
+        return f'<{native["tag"]} {attrs} fill={_attr(fill)}{native_attrs} stroke="none"/>'
 
     path_d = polygon_to_svg_path_d(shape.geometry, precision=path_precision)
     if not path_d:
@@ -257,8 +263,29 @@ def save_layers_to_files(
     export_profile: str = "Illustrator-safe",
 ) -> str:
     """Write all layers into one SVG, one <g> group per layer."""
-    if not os.path.exists(output_dir):
-        os.makedirs(output_dir)
+    output_filepath = os.path.join(output_dir, f"{original_filename}_layered.svg")
+    return write_layered_svg(
+        shapes,
+        coloring,
+        output_filepath,
+        svg_width,
+        svg_height,
+        preserve_original_colors=preserve_original_colors,
+        export_profile=export_profile,
+    )
+
+
+def write_layered_svg(
+    shapes: List[Shape],
+    coloring: Dict[int, List[int]],
+    output_filepath: str,
+    svg_width: float,
+    svg_height: float,
+    preserve_original_colors: bool = False,
+    export_profile: str = "Illustrator-safe",
+) -> str:
+    """Write all layers into one SVG at exactly output_filepath."""
+    os.makedirs(os.path.dirname(output_filepath) or ".", exist_ok=True)
 
     content = build_layered_svg_string(
         shapes,
@@ -269,7 +296,6 @@ def save_layers_to_files(
         export_profile=export_profile,
     )
 
-    output_filepath = os.path.join(output_dir, f"{original_filename}_layered.svg")
     with open(output_filepath, "w", encoding="utf-8") as f:
         f.write(content)
 

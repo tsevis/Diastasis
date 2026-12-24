@@ -19,6 +19,7 @@ from .main import (
     save_layers_to_files,
     save_layers_to_separate_files,
     save_single_layer_file,
+    write_layered_svg,
 )
 
 logger = logging.getLogger(__name__)
@@ -202,6 +203,16 @@ class DiastasisGUI:
         )
         self.performance_check.pack(anchor=tk.W)
 
+        # Packed from the bottom before the tabs, so Process is always in reach.
+        process_frame = ttk.Frame(left_frame)
+        process_frame.pack(side=tk.BOTTOM, fill=tk.X, pady=(10, 0))
+
+        self.process_button = ttk.Button(process_frame, text="Process", command=self.process_file)
+        self.process_button.pack(anchor=tk.CENTER)
+
+        self.progress = ttk.Progressbar(process_frame, orient="horizontal", length=400, mode="determinate")
+        self.progress.pack(fill=tk.X, pady=(10, 0))
+
         self.mode_notebook = ttk.Notebook(left_frame)
         self.mode_notebook.pack(fill=tk.X)
 
@@ -217,42 +228,37 @@ class DiastasisGUI:
         gui_tabs.build_flat_tab(self)
         gui_tabs.build_color_tab(self)
 
-        process_frame = ttk.Frame(left_frame)
-        process_frame.pack(fill=tk.X, pady=(10, 0))
-
-        self.process_button = ttk.Button(process_frame, text="Process", command=self.process_file)
-        self.process_button.pack(anchor=tk.CENTER)
-
-        self.progress = ttk.Progressbar(left_frame, orient="horizontal", length=400, mode="determinate")
-        self.progress.pack(fill=tk.X, pady=(10, 10))
-
-        results_frame = ttk.LabelFrame(left_frame, text="Results")
-        results_frame.pack(fill=tk.BOTH, expand=True)
-
-        self.results_text = tk.Text(results_frame, height=11, wrap=tk.WORD)
-        self.results_text.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
-
-        save_frame = ttk.Frame(left_frame)
-        save_frame.pack(fill=tk.X, pady=(10, 0))
+        # Packed from the bottom before the preview, so a short window shrinks
+        # the preview instead of pushing the save buttons off screen.
+        save_frame = ttk.Frame(right_frame)
+        save_frame.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
 
         self.save_button = ttk.Button(
             save_frame, text="Save Layers As...", command=self.save_layers, state="disabled"
         )
-        self.save_button.pack(anchor=tk.CENTER)
-        self.save_single_button = ttk.Button(
-            save_frame,
-            text="Save Clipped 1-Layer As...",
-            command=self.save_single_layer,
-            state="disabled",
-        )
-        self.save_single_button.pack(anchor=tk.CENTER, pady=(6, 0))
+        self.save_button.pack(side=tk.LEFT)
         self.save_separate_button = ttk.Button(
             save_frame,
             text="Save Layers As Separate Files...",
             command=self.save_layers_separately,
             state="disabled",
         )
-        self.save_separate_button.pack(anchor=tk.CENTER, pady=(6, 0))
+        self.save_separate_button.pack(side=tk.LEFT, padx=(8, 0))
+        self.save_single_button = ttk.Button(
+            save_frame,
+            text="Save Clipped 1-Layer As...",
+            command=self.save_single_layer,
+            state="disabled",
+        )
+        self.save_single_button.pack(side=tk.LEFT, padx=(8, 0))
+
+        results_frame = ttk.LabelFrame(right_frame, text="Results")
+        results_frame.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+        results_scroll = ttk.Scrollbar(results_frame, orient="vertical")
+        results_scroll.pack(side=tk.RIGHT, fill=tk.Y, pady=6)
+        self.results_text = tk.Text(results_frame, height=9, wrap=tk.WORD, yscrollcommand=results_scroll.set)
+        self.results_text.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
+        results_scroll.config(command=self.results_text.yview)
 
         preview_bar = ttk.Frame(right_frame)
         preview_bar.pack(fill=tk.X, pady=(0, 6))
@@ -450,6 +456,10 @@ class DiastasisGUI:
             return
 
         mode = self.get_active_mode()
+        # Before anything is disabled: bad input must leave the window usable.
+        options = self._collect_options(mode)
+        if options is None:
+            return
 
         self.process_button.config(state="disabled")
         self.batch_button.config(state="disabled")
@@ -461,13 +471,15 @@ class DiastasisGUI:
         self.results_text.insert(tk.END, "Processing...\n")
 
         filepath = self.filepath
-        thread = threading.Thread(target=lambda: self.run_process_thread(filepath, mode), daemon=True)
+        thread = threading.Thread(
+            target=lambda: self.run_process_thread(filepath, mode, options), daemon=True
+        )
         thread.start()
         self.animate_progress()
 
-    def run_process_thread(self, filepath, mode):
+    def run_process_thread(self, filepath, mode, options):
         try:
-            result = self._run_with_current_options(filepath, mode)
+            result = run_diastasis(filepath, **options)
 
             if result and len(result) >= 5:
                 shapes, coloring, summary, svg_width, svg_height = result
@@ -534,19 +546,23 @@ class DiastasisGUI:
             return
 
         mode = self.get_active_mode()
+        options = self._collect_options(mode)
+        if options is None:
+            return
         self.results_text.delete(1.0, tk.END)
         self.results_text.insert(tk.END, "Batch processing started...\n")
         self.process_button.config(state="disabled")
         self.batch_button.config(state="disabled")
         self.select_button.config(state="disabled")
 
+        export_options = self._collect_export_options()
         thread = threading.Thread(
-            target=lambda: self._run_batch_thread(input_dir, output_dir, mode),
+            target=lambda: self._run_batch_thread(input_dir, output_dir, mode, options, export_options),
             daemon=True,
         )
         thread.start()
 
-    def _run_batch_thread(self, input_dir, output_dir, mode):
+    def _run_batch_thread(self, input_dir, output_dir, mode, options, export_options):
         svg_files = sorted(
             f
             for f in os.listdir(input_dir)
@@ -562,7 +578,7 @@ class DiastasisGUI:
         for filename in svg_files:
             filepath = os.path.join(input_dir, filename)
             try:
-                result = self._process_single_file(filepath, mode)
+                result = run_diastasis(filepath, **options)
                 if not result or len(result) < 5:
                     failures.append((filename, "Processing failed"))
                     continue
@@ -575,8 +591,7 @@ class DiastasisGUI:
                     base_filename,
                     svg_width,
                     svg_height,
-                    preserve_original_colors=self.preserve_colors.get(),
-                    export_profile=self.export_profile.get(),
+                    **export_options,
                 )
                 successes += 1
             except Exception as exc:
@@ -598,8 +613,11 @@ class DiastasisGUI:
 
         self.root.after(0, finish_batch)
 
-    def _process_single_file(self, filepath, mode):
-        return self._run_with_current_options(filepath, mode)
+    def _collect_export_options(self):
+        return {
+            "preserve_original_colors": self.preserve_colors.get(),
+            "export_profile": self.export_profile.get(),
+        }
 
     @staticmethod
     def _safe_float(text_var, default=0.0):
@@ -609,8 +627,18 @@ class DiastasisGUI:
         except (ValueError, TypeError):
             return default
 
-    def _run_with_current_options(self, filepath, mode):
-        """Run the pipeline with the options currently set in the UI."""
+    def _collect_options(self, mode):
+        """
+        run_diastasis keyword arguments for the options currently set in the UI,
+        or None (after telling the user) when a layer count is not a number.
+        Main thread only: Tk variables may not be read from a worker.
+        """
+        try:
+            num_layers = self.num_layers.get() if self.algorithm.get() == "force_k" else None
+            flat_num_layers = self.flat_num_layers.get() if self.flat_algorithm.get() == "force_k" else None
+        except (tk.TclError, ValueError):
+            messagebox.showerror("Error", "Number of layers must be a whole number.")
+            return None
         algorithm = self.algorithm.get()
         flat_algorithm = self.flat_algorithm.get()
         flat_touch_policy = (
@@ -622,14 +650,13 @@ class DiastasisGUI:
             "Smallest first": "smallest_first",
         }.get(self.flat_priority_order.get(), "source")
 
-        return run_diastasis(
-            filepath,
+        return dict(
             algorithm=algorithm,
             use_optimizer=self.use_optimizer.get(),
-            num_layers=self.num_layers.get() if algorithm == "force_k" else None,
+            num_layers=num_layers,
             mode=mode,
             flat_algorithm=flat_algorithm,
-            flat_num_layers=self.flat_num_layers.get() if flat_algorithm == "force_k" else None,
+            flat_num_layers=flat_num_layers,
             flat_touch_policy=flat_touch_policy,
             flat_priority_order=flat_priority_order,
             clip_visible_boundaries=self.clip_visible_boundaries.get(),
@@ -666,19 +693,13 @@ class DiastasisGUI:
             return
 
         try:
-            output_dir = os.path.dirname(output_filepath)
-            chosen_filename = os.path.basename(output_filepath)
-            base_filename = os.path.splitext(chosen_filename)[0]
-
-            save_layers_to_files(
+            write_layered_svg(
                 data["shapes"],
                 data["coloring"],
-                output_dir,
-                base_filename,
+                output_filepath,
                 data["svg_width"],
                 data["svg_height"],
-                preserve_original_colors=self.preserve_colors.get(),
-                export_profile=self.export_profile.get(),
+                **self._collect_export_options(),
             )
 
             messagebox.showinfo("Success", f"Layered SVG saved successfully as:\n{output_filepath}")

@@ -34,7 +34,8 @@ dependencies = [
 [project.optional-dependencies]
 gui = [
     "Pillow>=10.0",
-    "cairosvg>=2.5.2",
+    # 2.7.0 stopped fetching external files and URLs named inside an SVG.
+    "cairosvg>=2.7.0",
 ]
 dev = [
     "pytest>=8.0",
