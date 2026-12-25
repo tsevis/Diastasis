@@ -149,3 +149,22 @@ def test_run_diastasis_traps_colour_plates_end_to_end(tmp_path):
     areas = sorted(round(s.geometry.area, 3) for s in shapes)
     assert areas == [100.0, 110.0]
     assert "trap" in summary.lower()
+
+
+def test_trapped_plates_are_numbered_in_printing_order(tmp_path):
+    # Catches: a light plate exported above the dark one, so its spread covers
+    # the dark edge instead of lying under it, and the seam moves.
+    svg = tmp_path / "dark_first.svg"
+    svg.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10" width="20" height="10">'
+        f'<rect width="10" height="10" fill="{BLUE}"/><rect x="10" width="10" height="10" fill="{YELLOW}"/></svg>'
+    )
+
+    shapes, by_lightness, _, _, _ = run_diastasis(str(svg), mode="color", trap_width=1.0)
+    _, by_number, _, _, _ = run_diastasis(str(svg), mode="color", trap_width=1.0, trap_order="plate")
+
+    def inks(grouped):
+        return [shapes[grouped[plate][0]].metadata["fill"].lower() for plate in sorted(grouped)]
+
+    assert inks(by_lightness) == [YELLOW, BLUE]
+    assert inks(by_number) == [BLUE, YELLOW]
