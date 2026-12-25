@@ -9,7 +9,11 @@ from tkinter import ttk
 from .graph_solver import GraphSolver
 
 OVERLAID_ALGO_GUIDE = {
-    "minimum_layers": "Best. Tries several strategies, refines, and proves optimality when possible.",
+    "minimum_layers": "The fewest layers possible. The results say when the count is proven minimal.",
+    "stacking_order": (
+        "Whole shapes in the artwork's own order, nothing trimmed. "
+        "Long chains of overlapping tiles need many layers."
+    ),
     "largest_first": "(Welsh-Powell) Fast. Colors nodes with the most neighbors first.",
     "DSATUR": "Good balance of speed and quality. Prioritizes high saturation nodes.",
     "independent_set": "Potentially high quality. Finds non-overlapping groups first.",
@@ -50,12 +54,18 @@ def build_overlaid_tab(app):
     )
     app.optimizer_check.pack(anchor=tk.W)
 
+    appearance_frame = ttk.Frame(app.overlaid_tab)
+    appearance_frame.pack(fill=tk.X, padx=4, pady=(0, 8))
+    ttk.Checkbutton(
+        appearance_frame,
+        text="Keep the artwork's look (trim parts that would surface)",
+        variable=app.keep_appearance,
+    ).pack(anchor=tk.W)
+
     explanation_frame = ttk.LabelFrame(app.overlaid_tab, text="Algorithm Guide")
     explanation_frame.pack(fill=tk.X, padx=4, pady=(0, 6))
-    for algo, explanation in OVERLAID_ALGO_GUIDE.items():
-        ttk.Label(explanation_frame, text=f"- {algo}: {explanation}", wraplength=410, justify=tk.LEFT).pack(
-            anchor=tk.W, padx=6, pady=1
-        )
+    app.algo_guide_label = ttk.Label(explanation_frame, wraplength=410, justify=tk.LEFT)
+    app.algo_guide_label.pack(anchor=tk.W, padx=6, pady=6)
 
 
 def build_flat_tab(app):
@@ -66,7 +76,7 @@ def build_flat_tab(app):
     app.flat_algo_combobox = ttk.Combobox(
         algo_frame,
         textvariable=app.flat_algorithm,
-        values=GraphSolver.AVAILABLE_ALGORITHMS,
+        values=GraphSolver.FLAT_ALGORITHMS,
         state="readonly",
         width=24,
     )
@@ -117,8 +127,7 @@ def build_flat_tab(app):
             "No edge/corner touching: any contact forces different layers.\n"
             "Allow corner touching: point-only corner contacts may share layers.\n"
             "Overlap priority controls which shapes keep contested areas.\n"
-            "Drop slivers removes sub-visible fragments left by flattening (0 = keep all).\n"
-            "Use force_k only when you intentionally accept less strict separation."
+            "Drop slivers removes fragments too small to see (0 = keep all)."
         ),
         wraplength=410,
         justify=tk.LEFT,
@@ -141,6 +150,14 @@ def build_color_tab(app):
         variable=app.unify_plate_colors,
     ).pack(anchor=tk.W)
 
+    overprint_frame = ttk.Frame(app.color_tab)
+    overprint_frame.pack(fill=tk.X, pady=(0, 8), padx=4)
+    ttk.Checkbutton(
+        overprint_frame,
+        text="Overprint (whole shapes, also under other inks)",
+        variable=app.overprint,
+    ).pack(anchor=tk.W)
+
     trap_frame = ttk.Frame(app.color_tab)
     trap_frame.pack(fill=tk.X, pady=(0, 8), padx=4)
     ttk.Label(trap_frame, text="Trap width (SVG units, 0 = off):").pack(side=tk.LEFT, padx=(0, 8))
@@ -158,12 +175,12 @@ def build_color_tab(app):
     ttk.Label(
         info_frame,
         text=(
-            "One plate per fill color — the screen-print / vinyl / risograph model.\n"
-            "Merge tolerance groups near-identical inks onto one plate to cut plate\n"
-            "count (0 = exact match only). Unify repaints each shape with its plate's\n"
-            "representative ink for true single-ink plates. Shapes with no fill are\n"
-            "collected onto one plate. Trap width spreads each ink under the inks\n"
-            "printed after it, so slight misregistration shows no bare paper."
+            "One plate per ink: screen print, vinyl, risograph. Each plate holds only "
+            "what is visible, unless Overprint is on.\n"
+            "Merge tolerance groups near-identical inks (0 = exact match). Unify "
+            "repaints each shape with its plate's average ink. Gradients share one plate.\n"
+            "Trap width spreads each ink under the inks printed after it, so slight "
+            "misregistration shows no bare paper."
         ),
         wraplength=410,
         justify=tk.LEFT,

@@ -10,11 +10,12 @@ so you can reproduce them. The full guide is in [MANUAL.md](MANUAL.md).
 ## Features
 
 - Three separation modes:
-  - `Overlaid Complexity`: overlap-aware layering.
+  - `Overlaid Complexity`: overlap-aware layering that keeps shapes whole and
+    trims only hidden parts that would surface.
   - `Flat Complexity`: strict area-exclusive separation.
   - `Color Separation`: one plate per ink color (screen-print / vinyl /
-    risograph), with tolerance-based merging to minimize plate count and
-    optional trapping (`--trap-width`) against misregistration.
+    risograph) holding only what is visible, with tolerance-based merging to
+    minimize plate count and optional trapping (`--trap-width`) against misregistration.
 - `minimum_layers` algorithm (default): portfolio of coloring strategies,
   iterated refinement, and exact search on small graphs — the summary states
   when the layer count is provably the minimum possible.
@@ -25,7 +26,8 @@ so you can reproduce them. The full guide is in [MANUAL.md](MANUAL.md).
   their original markup; original path data preserved whenever valid.
 - Broad SVG input coverage: transforms (incl. groups), `viewBox` coordinate
   spaces, compound paths with holes (`nonzero`/`evenodd`), `polyline`,
-  `defs`/`use` references, curved segments sampled accurately, CSS classes in
+  `defs`/`use` references to shapes, groups and symbols, gradients, opacity,
+  clipping paths, curved segments sampled accurately, CSS classes in
   `<style>` blocks, percentages, minified numbers, stroke-only shapes. See
   [what is not supported](MANUAL.md#svg-support).
 - Quality presets:
@@ -72,9 +74,9 @@ If the window does not open, see [Troubleshooting](MANUAL.md#troubleshooting).
 |---|---|
 | ![Overlaid mode](docs/images/overlaid.png) | ![Flat mode](docs/images/flat.png) |
 
-`Overlaid` keeps whole shapes and shares layers between shapes that do not
-overlap, so stacking can differ from the artwork, as in the waves above.
-`Flat` cuts shapes to what is visible and keeps the artwork's look.
+`Overlaid` shares layers between shapes that do not overlap and trims only what
+would surface. `Flat` gives every area to exactly one shape. Both keep the
+artwork's look.
 
 ## Typical Workflow
 

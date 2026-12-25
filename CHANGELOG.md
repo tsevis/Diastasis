@@ -15,9 +15,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   (default: darker over lighter). Color mode only; other modes reject it.
 - CSS `<style>` rules with tag, class and id selectors, as Illustrator writes
   them. They used to be ignored, which put every shape on one color plate.
+- Gradients, opacity, clipping paths, nested `<svg>`, and `<use>` of groups and
+  symbols are read and exported.
+- `stacking_order` algorithm: whole shapes in the artwork's order, on more
+  layers. Overlaid mode only.
+- `--overprint` and `--keep-whole-shapes`, with matching GUI options, bring back
+  the previous color and overlaid results.
 - Screenshots, an example file and a rewritten manual.
 
 ### Changed
+- The stacked layers look like the artwork. Overlaid mode trims the hidden parts
+  that fewer layers would bring to the top, and color plates hold only what is
+  visible.
 - Shapes are read as an SVG renderer paints them: a missing `fill` is black,
   `currentColor` resolves, shapes with only a stroke become the outline of that
   stroke, `<line>` is read, and hidden or unpainted shapes are skipped.

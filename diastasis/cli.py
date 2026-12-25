@@ -45,7 +45,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--algorithm",
         choices=GraphSolver.AVAILABLE_ALGORITHMS,
         default="minimum_layers",
-        help="Coloring algorithm for the active mode (default: minimum_layers).",
+        help="How layers are assigned (default: minimum_layers). stacking_order keeps whole shapes in the "
+        "artwork's order, on more layers; overlaid mode only.",
     )
     parser.add_argument(
         "--num-layers",
@@ -90,6 +91,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--unify-plate-colors",
         action="store_true",
         help="color mode: repaint every shape with its plate's representative ink.",
+    )
+    parser.add_argument(
+        "--keep-whole-shapes",
+        action="store_true",
+        help="overlaid mode: never trim shapes. The stacked layers may then look different from the artwork.",
+    )
+    parser.add_argument(
+        "--overprint",
+        action="store_true",
+        help="color mode: print whole shapes, also where other inks cover them "
+        "(default: each plate holds only what is visible).",
     )
     parser.add_argument(
         "--trap-width",
@@ -161,6 +173,8 @@ def _process_file(svg_path: str, args: argparse.Namespace) -> bool:
             merge_fragments=args.merge_fragments,
             trap_width=args.trap_width,
             trap_order=args.trap_order,
+            overprint=args.overprint,
+            keep_appearance=not args.keep_whole_shapes,
         )
         if result[0] is None:
             print(f"error: {svg_path}: {result[2]}", file=sys.stderr)
@@ -216,6 +230,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
     if args.algorithm == "force_k" and (args.num_layers is None or args.num_layers <= 0):
         print("error: --num-layers is required (and must be positive) with force_k", file=sys.stderr)
+        return 2
+    if args.algorithm == "stacking_order" and args.mode == "flat":
+        print("error: stacking_order is for overlaid mode; flat pieces never overlap", file=sys.stderr)
+        return 2
+    if args.overprint and args.mode != "color":
+        print("error: --overprint needs --mode color", file=sys.stderr)
         return 2
     if args.trap_width < 0:
         print("error: --trap-width must not be negative", file=sys.stderr)

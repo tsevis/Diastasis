@@ -1,11 +1,19 @@
 from collections import defaultdict
-from typing import Dict, List
+from typing import Dict, List, NamedTuple
 import networkx as nx
 from rtree import index
 from shapely.ops import unary_union
 from .graph_solver import GraphSolver
 from .svg_parser import SVGParser, Shape
 from .geometry_engine import GeometryEngine
+from .layer_order import (
+    covers_with_translucent,
+    order_layers_by_paint,
+    own_layer,
+    trim_surfacing_parts,
+)
+from .svg_clip import was_cut
+from .transparency import flatten_transparency
 from .trapping import trap_plates
 from .geometry_ops import (
     safe_difference as _safe_difference,
@@ -95,6 +103,13 @@ def _subtract_covered_area(geometry, placed_geometries, placed_index):
     return _safe_difference(geometry, mask)
 
 
+def _exclusive_shape(shape, shape_id, before, geometry):
+    """The shape reduced to `geometry`; one that lost nothing keeps its original markup and curves."""
+    if not was_cut(before, geometry):
+        return Shape(shape_id, shape.geometry, shape.metadata, shape.d_attribute, shape.native_shape)
+    return Shape(id=shape_id, geometry=geometry, metadata=shape.metadata, d_attribute=None)
+
+
 def clip_shapes_to_visible_boundaries(shapes):
     """
     Clip each shape to its visible area according to SVG paint order.
@@ -115,25 +130,18 @@ def clip_shapes_to_visible_boundaries(shapes):
         if not geometry.is_empty:
             geometry = _sanitize_geometry(geometry)
             if not geometry.is_empty:
-                visible_by_index[idx] = geometry
+                visible_by_index[idx] = _exclusive_shape(shape, idx, occluder, geometry)
 
         if occluder is not None and not occluder.is_empty:
             occluder_index.insert(len(occluder_geometries), occluder.bounds)
             occluder_geometries.append(occluder)
 
     clipped_shapes = []
-    for idx, shape in enumerate(shapes):
-        geometry = visible_by_index.get(idx)
-        if geometry is None or geometry.is_empty:
-            continue
-        clipped_shapes.append(
-            Shape(
-                id=len(clipped_shapes),
-                geometry=geometry,
-                metadata=shape.metadata,
-                d_attribute=None,
-            )
-        )
+    for idx in range(len(shapes)):
+        visible = visible_by_index.get(idx)
+        if visible is not None:
+            visible.id = len(clipped_shapes)
+            clipped_shapes.append(visible)
     return clipped_shapes
 
 
@@ -173,6 +181,7 @@ def make_shapes_area_disjoint(shapes, priority_order="source"):
         if geometry is None or geometry.is_empty:
             continue
 
+        before = geometry
         geometry = _subtract_covered_area(geometry, placed_geometries, placed_index)
         if geometry.is_empty:
             continue
@@ -181,15 +190,7 @@ def make_shapes_area_disjoint(shapes, priority_order="source"):
         if geometry.is_empty:
             continue
 
-        disjoint_shapes.append(
-            Shape(
-                id=len(disjoint_shapes),
-                geometry=geometry,
-                metadata=shape.metadata,
-                # Geometry has changed, so original path data is no longer valid.
-                d_attribute=None,
-            )
-        )
+        disjoint_shapes.append(_exclusive_shape(shape, len(disjoint_shapes), before, geometry))
 
         placed_index.insert(len(placed_geometries), geometry.bounds)
         placed_geometries.append(geometry)
@@ -324,19 +325,6 @@ def drop_sliver_fragments(shapes, canvas_area, min_area_ratio):
     return kept, len(shapes) - len(kept)
 
 
-def order_layers_by_paint(coloring: Dict[int, int]) -> Dict[int, int]:
-    """
-    Renumber layers so those painted earlier in the artwork come first, and
-    are exported underneath. Which shapes share a layer does not change.
-    """
-    members: Dict[int, List[int]] = defaultdict(list)
-    for shape_id, color in coloring.items():
-        members[color].append(shape_id)
-    ordered = sorted(members, key=lambda color: (sum(members[color]) / len(members[color]), color))
-    position = {color: index for index, color in enumerate(ordered)}
-    return {shape_id: position[color] for shape_id, color in coloring.items()}
-
-
 def _layer_breakdown_summary(
     shapes: List[Shape],
     coloring: Dict[int, int],
@@ -368,6 +356,69 @@ def _layer_breakdown_summary(
     return text
 
 
+class _OverlaidSolution(NamedTuple):
+    graph: nx.Graph
+    coloring: Dict[int, int]
+    overlaps: List
+    lower_bound: int
+    background_separated: bool
+    rest_lower_bound: int
+
+
+def _solve_overlaid(
+    shapes, geo_engine, algorithm, use_optimizer, num_layers, areas_needed
+) -> _OverlaidSolution:
+    """Assign overlapping shapes to different layers, with the largest shape on a layer of its own."""
+    if areas_needed:
+        overlaps = geo_engine.detect_overlaps(shapes)
+    else:
+        overlaps = [(i, j, 1.0) for i, j in geo_engine.detect_overlap_pairs(shapes)]
+    solver = GraphSolver()
+    graph = solver.build_overlap_graph(shapes, overlaps)
+    lower_bound = flat_layer_lower_bound(graph)
+    coloring = solver.solve_coloring(
+        graph,
+        algorithm=algorithm,
+        use_optimizer=use_optimizer,
+        num_layers=num_layers,
+        lower_bound=lower_bound,
+    )
+
+    background = max(range(len(shapes)), key=lambda i: shapes[i].geometry.area)
+    shared = any(
+        color == coloring[background] for shape_id, color in coloring.items() if shape_id != background
+    )
+    rest_lower_bound = 0
+    if shared and algorithm == "stacking_order":
+        coloring = own_layer(coloring, background)
+    elif shared:
+        coloring, rest_lower_bound = _separate_background(
+            solver, graph, coloring, background, algorithm, use_optimizer
+        )
+    if algorithm != "stacking_order":
+        coloring = order_layers_by_paint(coloring)
+    return _OverlaidSolution(graph, coloring, overlaps, lower_bound, shared, rest_lower_bound)
+
+
+def _separate_background(solver, graph, coloring, background, algorithm, use_optimizer):
+    """
+    Give the background its own layer. Re-coloring the rest without it is
+    never worse than bumping only the background, and often saves a layer.
+    """
+    bumped = {**coloring, background: max(coloring.values()) + 1}
+    # A real copy: networkx filters a subgraph view on every lookup.
+    rest_graph = graph.subgraph(node for node in graph.nodes() if node != background).copy()
+    rest_lower_bound = flat_layer_lower_bound(rest_graph)
+    if algorithm == "force_k":
+        return bumped, rest_lower_bound
+    rest = solver.solve_coloring(
+        rest_graph, algorithm=algorithm, use_optimizer=use_optimizer, lower_bound=rest_lower_bound
+    )
+    recolored = {**rest, background: max(rest.values(), default=-1) + 1}
+    fewer = len(set(recolored.values())) < len(set(bumped.values()))
+    return (recolored if fewer else bumped), rest_lower_bound
+
+
 def run_diastasis(
     svg_filepath,
     algorithm="minimum_layers",
@@ -388,7 +439,20 @@ def run_diastasis(
     merge_fragments=False,
     trap_width=0.0,
     trap_order="luminance",
+    overprint=False,
+    keep_appearance=True,
 ):
+    """
+    Separate one SVG file. Returns (shapes, layers, summary, width, height),
+    or (None, None, reason) when there is nothing to separate.
+
+    overprint (color mode): print whole shapes on every plate instead of only
+    the parts that are visible in the artwork.
+
+    keep_appearance (overlaid mode): where fewer layers reverse two overlapping
+    shapes, trim the covered part so the stack still looks like the artwork.
+    The stacking_order algorithm never reverses any, at the cost of more layers.
+    """
     if trap_width < 0:
         return None, None, "Trap width must not be negative."
     if trap_width > 0 and mode != "color":
@@ -413,7 +477,13 @@ def run_diastasis(
         if not shapes:
             return None, None, "No shapes remain after performance simplification."
 
-    if clip_visible_boundaries:
+    knock_out = mode == "color" and not overprint
+    trims = mode not in ("flat", "color") and keep_appearance and algorithm != "stacking_order"
+    if mode == "flat" or clip_visible_boundaries or knock_out:
+        # One area, one ink: translucent shapes are mixed into solid colors first.
+        shapes = flatten_transparency(shapes)
+
+    if clip_visible_boundaries or knock_out:
         shapes = clip_shapes_to_visible_boundaries(shapes)
         if not shapes:
             return None, None, "No visible shapes remain after visibility clipping."
@@ -454,6 +524,7 @@ def run_diastasis(
         summary = f"Processing complete (Color Separation). {num_plates} color plates.\n"
         summary += f"Visible boundary clipping: {'Enabled' if clip_visible_boundaries else 'Disabled'}\n"
         summary += f"Performance mode: {'Enabled' if performance_mode else 'Disabled'}\n"
+        summary += f"Overprint: {'Enabled' if overprint else 'Disabled (plates hold only visible areas)'}\n"
         if include_strokes:
             summary += "Stroke-aware footprints: Enabled\n"
         if used_performance_mode:
@@ -503,68 +574,28 @@ def run_diastasis(
             lower_bound=lower_bound,
         )
     else:
-        # For weaker systems, skip overlap area calculations unless force_k needs them.
-        if used_performance_mode and algorithm != "force_k":
-            overlap_pairs = geo_engine.detect_overlap_pairs(shapes)
-            overlaps = [(i, j, 1.0) for i, j in overlap_pairs]
-        else:
-            overlaps = geo_engine.detect_overlaps(shapes)
 
-        solver = GraphSolver()
-        # Build the weighted networkx graph
-        graph = solver.build_overlap_graph(shapes, overlaps)
-
-        lower_bound = flat_layer_lower_bound(graph)
-        coloring = solver.solve_coloring(
-            graph,
-            algorithm=algorithm,
-            use_optimizer=use_optimizer,
-            num_layers=num_layers,
-            lower_bound=lower_bound,
-        )
-
-        # --- Identify and separate the largest shape (background) ---
-        largest_shape_id = -1
-        max_area = -1
-        for i, shape in enumerate(shapes):
-            if shape.geometry and shape.geometry.area > max_area:
-                max_area = shape.geometry.area
-                largest_shape_id = i
-
-        background_separated = False
-        if largest_shape_id in coloring:
-            background_color = coloring[largest_shape_id]
-            shares_layer = any(
-                shape_id != largest_shape_id and color == background_color
-                for shape_id, color in coloring.items()
+        def solve(candidates):
+            return _solve_overlaid(
+                candidates,
+                geo_engine,
+                algorithm=algorithm,
+                use_optimizer=use_optimizer,
+                num_layers=num_layers,
+                # Areas only matter to force_k; weaker systems skip them.
+                areas_needed=algorithm == "force_k" or not used_performance_mode,
             )
-            if shares_layer:
-                # The background needs its own layer. Re-coloring the rest of
-                # the graph with the background pinned out is never worse than
-                # bumping only the background, and often saves a layer.
-                bumped = {**coloring, largest_shape_id: max(coloring.values()) + 1}
-                candidate = bumped
-                # A real copy: networkx filters a subgraph view on every lookup.
-                rest_graph = graph.subgraph(n for n in graph.nodes() if n != largest_shape_id).copy()
-                rest_lower_bound = flat_layer_lower_bound(rest_graph)
-                if algorithm != "force_k":
-                    rest_coloring = solver.solve_coloring(
-                        rest_graph,
-                        algorithm=algorithm,
-                        use_optimizer=use_optimizer,
-                        lower_bound=rest_lower_bound,
-                    )
-                    if rest_coloring:
-                        recolored = {
-                            **rest_coloring,
-                            largest_shape_id: max(rest_coloring.values()) + 1,
-                        }
-                        if len(set(recolored.values())) < len(set(bumped.values())):
-                            candidate = recolored
-                coloring = candidate
-                background_separated = True
-        # --- End of largest shape separation ---
-        coloring = order_layers_by_paint(coloring)
+
+        solution = solve(shapes)
+        if trims and covers_with_translucent(shapes, solution.coloring, solution.graph):
+            # Trimming would cut away what shows through, so mix the colors first.
+            shapes = flatten_transparency(shapes)
+            solution = solve(shapes)
+        graph, coloring, overlaps = solution.graph, solution.coloring, solution.overlaps
+        lower_bound, background_separated = solution.lower_bound, solution.background_separated
+        trimmed_count = 0
+        if trims:
+            shapes, coloring, trimmed_count = trim_surfacing_parts(shapes, coloring, graph)
 
     num_colors = len(set(coloring.values()))
     mode_label = "Flat Complexity" if mode == "flat" else "Overlaid Complexity"
@@ -598,10 +629,14 @@ def run_diastasis(
                 f"Flat force_k target: {flat_num_layers}\nFlat conflict pairs introduced: {conflicts}\n"
             )
     else:
-        if background_separated:
+        if algorithm == "stacking_order":
+            summary += "Stacking order: kept, with whole shapes and the fewest layers that allow it.\n"
+        elif trims:
+            summary += f"Shapes trimmed so the stack looks like the artwork: {trimmed_count}\n"
+        if background_separated and algorithm != "stacking_order":
             # A dedicated background layer needs chi(rest) + 1 layers, so the
             # sound bound is max(clique(G), clique(G without background) + 1).
-            constrained_bound = max(lower_bound, rest_lower_bound + 1)
+            constrained_bound = max(lower_bound, solution.rest_lower_bound + 1)
             summary += f"Minimum proven required layers (dedicated background): {constrained_bound}\n"
             if num_colors == lower_bound:
                 summary += "Layer count is provably optimal.\n"

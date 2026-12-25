@@ -224,3 +224,20 @@ def color_distance(a: RGB, b: RGB) -> float:
 def rgb_to_hex(rgb: RGB) -> str:
     """Format an (r, g, b) tuple as an uppercase #RRGGBB string."""
     return f"#{rgb[0]:02X}{rgb[1]:02X}{rgb[2]:02X}"
+
+
+def parse_alpha(value: Optional[str]) -> float:
+    """The alpha channel written into a color (rgba(), #rgba, #rrggbbaa); 1 when there is none."""
+    text = (value or "").strip().lower()
+    if re.fullmatch(r"#(?:[0-9a-f]{4}|[0-9a-f]{8})", text):
+        digits = text[4:] * 2 if len(text) == 5 else text[7:]
+        return int(digits, 16) / 255.0
+    match = _RGB_FUNC.match(text)
+    parts = re.split(r"[,\s/]+", match.group(1).strip()) if match else []
+    if len(parts) < 4:
+        return 1.0
+    try:
+        alpha = float(parts[3][:-1]) / 100.0 if parts[3].endswith("%") else float(parts[3])
+    except ValueError:
+        return 1.0
+    return max(0.0, min(1.0, alpha))
