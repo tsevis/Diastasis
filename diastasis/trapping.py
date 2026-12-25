@@ -10,7 +10,7 @@ The spread is clipped to the darker ink's own footprint, so it can never
 reach bare paper or change a plate's outer silhouette.
 """
 
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from shapely.geometry import GeometryCollection, MultiPolygon, Polygon
 from shapely.geometry.base import BaseGeometry
@@ -58,6 +58,21 @@ def print_ranks(representatives: Dict[int, Optional[str]], order: str) -> Dict[i
     else:
         ranked = sorted(lightness)
     return {plate_id: position for position, plate_id in enumerate(ranked)}
+
+
+def number_plates_as_printed(
+    grouped_coloring: Dict[int, List[int]],
+    representatives: Dict[int, Optional[str]],
+    order: str,
+) -> Tuple[Dict[int, List[int]], Dict[int, Optional[str]]]:
+    """Renumber plates by print position; plates that cannot be ranked follow."""
+    ranks = print_ranks(representatives, order)
+    unranked = sorted((set(grouped_coloring) | set(representatives)) - set(ranks))
+    new_ids = {**ranks, **{plate_id: len(ranks) + i for i, plate_id in enumerate(unranked)}}
+    return (
+        {new_ids[plate_id]: list(ids) for plate_id, ids in grouped_coloring.items()},
+        {new_ids[plate_id]: ink for plate_id, ink in representatives.items()},
+    )
 
 
 def _polygonal_part(geometry: Optional[BaseGeometry]) -> Optional[BaseGeometry]:

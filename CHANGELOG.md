@@ -12,7 +12,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   Color tab): each ink spreads under its neighbours on the plates printed
   after it, clipped to their footprint, so slight misregistration shows no
   bare paper. `--trap-order luminance|plate` picks which ink prints on top
-  (default: darker over lighter). Color mode only; other modes reject it.
+  (default: darker over lighter), and plates are numbered in that order. Color
+  mode only; other modes reject it.
 - CSS `<style>` rules with tag, class and id selectors, as Illustrator writes
   them. They used to be ignored, which put every shape on one color plate.
 - Gradients, opacity, clipping paths, nested `<svg>`, and `<use>` of groups and

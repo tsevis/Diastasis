@@ -14,7 +14,7 @@ from .layer_order import (
 )
 from .svg_clip import was_cut
 from .transparency import flatten_transparency
-from .trapping import trap_plates
+from .trapping import number_plates_as_printed, trap_plates
 from .geometry_ops import (
     safe_difference as _safe_difference,
     safe_unary_union as _safe_unary_union,  # noqa: F401
@@ -510,6 +510,11 @@ def run_diastasis(
 
         trap_note = ""
         if trap_width > 0:
+            # Exported in printing order, so each spread lies under the ink above it.
+            grouped_coloring, representatives = number_plates_as_printed(
+                grouped_coloring, representatives, trap_order
+            )
+            coloring = {sid: pid for pid, sids in grouped_coloring.items() for sid in sids}
             untrapped = shapes
             shapes = trap_plates(shapes, grouped_coloring, representatives, trap_width, order=trap_order)
             trapped = sum(

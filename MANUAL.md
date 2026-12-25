@@ -117,8 +117,9 @@ does not move.
 
 - The width is in SVG user units, the same as the artwork's coordinates.
 - The spread never reaches bare paper or changes a plate's outer silhouette.
-- `Darker over lighter` prints the lightest ink first. `Plate order` follows the
-  plate numbers, for a press run in a sequence you chose.
+- `Darker over lighter` prints the lightest ink first, and numbers the plates in
+  that order. `Plate order` follows the plate numbers, for a press run in a
+  sequence you chose.
 - Shapes on the same plate never trap each other, and the plate without a plain
   color is skipped.
 - With inks that are not opaque on paper, the trap shows as a slightly darker
