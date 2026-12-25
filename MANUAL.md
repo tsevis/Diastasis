@@ -34,14 +34,12 @@ python gui.py
 |---|---|
 | One plate per ink: screen print, vinyl, risograph | `Color Separation` |
 | Pieces that never overlap: cutting, inlay, mosaic | `Flat Complexity` |
-| Whole shapes, on as few layers as possible | `Overlaid Complexity` |
+| Shapes as whole as possible, on as few layers as possible | `Overlaid Complexity` |
 
-**Stacking order.** A layer holds shapes from different depths of the artwork.
-In `Overlaid` and `Color Separation`, overlapping shapes can therefore stack
-differently from the original once the layers are put together. When the result
-must look exactly like the artwork, use `Flat`, or turn on
-`Clip Shapes To Visible Boundaries`: hidden parts are cut away first, so
-nothing is left to stack wrongly.
+**Stacking order.** A layer holds shapes from different depths of the artwork,
+so a part that was covered could end up on top once the layers are put together.
+Every mode prevents that by default: `Flat` and `Color Separation` cut hidden
+parts away, and `Overlaid` trims only the parts that would surface.
 
 ## The window
 
@@ -65,9 +63,17 @@ Shapes that overlap go on different layers; shapes that do not may share one.
 The largest shape gets a layer of its own, as it is normally the background.
 Layers are numbered in paint order, so earlier artwork is exported underneath.
 
-Shapes keep their full outline, including the parts others cover. In the
-screenshot the waves stack differently from the artwork: that is the
-[stacking order](#which-mode-to-use) effect.
+Shapes stay whole except where fewer layers would bring a covered part to the
+top. Only that part is trimmed, and the results say how many shapes it touched.
+
+- **Keep the artwork's look**: on by default. Turn it off to keep every shape
+  whole; the stacked layers may then look different from the artwork.
+- The `stacking_order` algorithm needs neither: it keeps shapes whole and in
+  order, on as many layers as the longest chain of overlaps. Artwork made of
+  overlapping tiles can need a great many.
+
+When a part under a translucent shape has to be trimmed, transparency is mixed
+into solid colors first, so nothing goes missing beneath it.
 
 ## Flat Complexity
 
@@ -90,14 +96,17 @@ layers.
 ![Color Separation](docs/images/color.png)
 
 One plate per fill color. The results list each plate's ink and shape count.
+A plate holds only what is visible, so inks do not print on top of each other.
 
 - **Merge tolerance**: colors within this RGB distance of a plate's first color
   join it. `0` is an exact match. Raise it to merge near-identical inks.
 - **Unify plate colors**: repaints each shape with its plate's average ink, for
   true single-ink plates.
+- **Overprint**: prints whole shapes, also where other inks cover them.
 - **Trap width**: see below.
 
-Fills that are not a plain color, such as gradients, are collected on one plate.
+Translucent shapes are split where they cross others, and each part goes to the
+plate of its mixed color. Gradients are collected on one plate.
 
 ### Trapping
 
@@ -112,8 +121,8 @@ does not move.
   plate numbers, for a press run in a sequence you chose.
 - Shapes on the same plate never trap each other, and the plate without a plain
   color is skipped.
-- Translucent inks mix where plates overlap, so the trap shows as a slightly
-  darker seam.
+- With inks that are not opaque on paper, the trap shows as a slightly darker
+  seam.
 
 This is spread only; choking is the same operation seen from the other plate.
 It has been checked against synthetic cases, not on a physical press.
@@ -174,12 +183,14 @@ diastasis artwork.svg --clip --single-clipped-layer   # clipped, on one layer
 | `-o`, `--output` | folder | Where files go. Default `output` |
 | `--mode` | `overlaid`, `flat`, `color` | Default `overlaid` |
 | `--algorithm` | see [Algorithms](#algorithms) | Default `minimum_layers` |
+| `--keep-whole-shapes` | | Overlaid mode: never trim |
 | `--num-layers` | number | Needed by `force_k` |
 | `--touch-policy` | `strict`, `corners` | Flat mode |
 | `--priority` | `source`, `largest_first`, `smallest_first` | Flat mode |
 | `--drop-slivers` | ratio | Flat mode |
 | `--color-tolerance` | distance | Color mode |
 | `--unify-plate-colors` | | Color mode |
+| `--overprint` | | Color mode: print hidden parts too |
 | `--trap-width` | units | Color mode only |
 | `--trap-order` | `luminance`, `plate` | Color mode |
 | `--clip` | | Clip to visible boundaries |
@@ -199,6 +210,8 @@ succeeded, `1` when one failed and `2` for wrong options.
 
 - `minimum_layers` (default) tries several strategies, refines the best and, on
   small graphs, searches exactly.
+- `stacking_order` keeps whole shapes in the artwork's order, on more layers.
+  `Overlaid` only.
 - `largest_first`, `smallest_last`, `DSATUR`, `independent_set`,
   `random_sequential`, `connected_sequential_bfs` and
   `connected_sequential_dfs` are single greedy passes, kept for speed and for
@@ -209,12 +222,20 @@ succeeded, `1` when one failed and `2` for wrong options.
 ## SVG support
 
 **Read:** `rect`, `circle`, `ellipse`, `polygon`, `polyline`, `path`, `line`;
-`use` of any of these; transforms, including on groups; `viewBox`; percentages;
-`nonzero` and `evenodd` holes; inherited paint; `currentColor`; CSS in `<style>`
-with tag, class and id selectors; `display` and `visibility`.
+`use` of shapes, groups and symbols; nested `svg`; transforms, including on
+groups; `viewBox`; percentages; `nonzero` and `evenodd` holes; linear and radial
+gradients; opacity; clipping paths; inherited paint; `currentColor`; CSS in
+`<style>` with tag, class and id selectors; `display` and `visibility`.
 
 Shapes with only a stroke become the outline of that stroke, in its color.
 Dashes are drawn solid.
+
+Two results are close rather than exact:
+
+- Group opacity is applied to each shape in the group, so shapes that overlap
+  inside it show through each other.
+- When transparency is mixed into solid colors, a translucent shape over a
+  gradient, or a translucent gradient over another, mixes approximately.
 
 **Not supported.** Prepare these in your drawing program first:
 
@@ -222,10 +243,9 @@ Dashes are drawn solid.
 |---|---|---|
 | Text | Ignored | Convert to outlines |
 | Images | Ignored | Trace, or leave out |
-| Gradients and patterns | Shape is kept, its fill is lost | Expand, or use flat colors |
-| Opacity and blend modes | Drawn opaque | Flatten transparency |
-| Clipping paths and masks | Whole shape is used | Apply with Pathfinder |
-| `use` of a group or symbol | Ignored, with a warning | Break the link or expand |
+| Patterns | Replaced by one solid color, with a warning | Expand |
+| Blend modes and filters | Ignored | Flatten transparency |
+| Masks | Whole shape is used | Apply with Pathfinder |
 | CSS like `.a .b` or `:hover`, and `@media` | Ignored, with a warning | Use presentation attributes |
 | Units inside shapes (`10mm`) | Read as plain numbers | Export in pixels |
 
@@ -244,8 +264,8 @@ Or run `./run_gui.sh`, which looks for one that has them. To choose it yourself:
 **`no library called "cairo"`.** Install the native library:
 `brew install cairo` on macOS, `apt install libcairo2` on Debian and Ubuntu.
 
-**The separated preview does not match the artwork.** See
-[stacking order](#which-mode-to-use), then [SVG support](#svg-support).
+**The separated preview does not match the artwork.** Check that
+`Keep the artwork's look` is on, then see [SVG support](#svg-support).
 
 **Processing is slow.** Try the `Fast` preset. If the results report many tiny
 fragments, drop slivers.

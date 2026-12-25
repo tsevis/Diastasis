@@ -127,8 +127,7 @@ def build_flat_tab(app):
             "No edge/corner touching: any contact forces different layers.\n"
             "Allow corner touching: point-only corner contacts may share layers.\n"
             "Overlap priority controls which shapes keep contested areas.\n"
-            "Drop slivers removes sub-visible fragments left by flattening (0 = keep all).\n"
-            "Use force_k only when you intentionally accept less strict separation."
+            "Drop slivers removes fragments too small to see (0 = keep all)."
         ),
         wraplength=410,
         justify=tk.LEFT,
