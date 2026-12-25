@@ -16,6 +16,7 @@ class GraphSolver:
     # A list of all available coloring strategies
     AVAILABLE_ALGORITHMS = [
         "minimum_layers",
+        "stacking_order",
         "largest_first",
         "smallest_last",
         "independent_set",
@@ -25,6 +26,9 @@ class GraphSolver:
         "connected_sequential_dfs",
         "force_k",
     ]
+
+    # Flat pieces never overlap, so there is no stacking to keep.
+    FLAT_ALGORITHMS = [name for name in AVAILABLE_ALGORITHMS if name != "stacking_order"]
 
     # Graphs above these sizes skip the more expensive portfolio members.
     LARGE_GRAPH_NODES = 2000
@@ -80,6 +84,9 @@ class GraphSolver:
                 raise ValueError("A positive number of layers must be provided for 'force_k' algorithm.")
             return self.force_k_coloring(graph, num_layers)
 
+        if algorithm == "stacking_order":
+            return self.stacking_order_coloring(graph)
+
         if algorithm == "minimum_layers":
             # Refinement is built in, so use_optimizer adds nothing here.
             return self.solve_minimum_coloring(graph, lower_bound)
@@ -98,6 +105,20 @@ class GraphSolver:
         if use_optimizer:
             coloring = self.optimize_coloring(graph, coloring)
 
+        return coloring
+
+    @staticmethod
+    def stacking_order_coloring(graph: nx.Graph) -> Dict[int, int]:
+        """
+        Layers that reproduce the artwork when stacked: node ids are paint
+        order, and each shape goes one layer above everything it overlaps
+        that was painted before it. The count is the longest such chain, so
+        no layering that keeps the stacking can use fewer.
+        """
+        coloring: Dict[int, int] = {}
+        for node in sorted(graph.nodes()):
+            below = [coloring[neighbor] for neighbor in graph.neighbors(node) if neighbor < node]
+            coloring[node] = max(below, default=-1) + 1
         return coloring
 
     def solve_minimum_coloring(self, graph: nx.Graph, lower_bound: Optional[int] = None) -> Dict[int, int]:

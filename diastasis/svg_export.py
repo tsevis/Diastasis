@@ -147,15 +147,20 @@ def get_shape_fill(shape: Shape, fallback_color: Optional[str] = "#CCCCCC") -> O
     return fallback_color
 
 
-def shape_element_markup(shape: Shape, fill: str, path_precision: int = 3) -> Optional[str]:
+def shape_element_markup(
+    shape: Shape, fill: str, path_precision: int = 3, keep_opacity: bool = False
+) -> Optional[str]:
     """
     Render one shape as SVG markup with the best available fidelity:
     original path data, original native element, or a generated path.
     All values sourced from the input SVG are escaped before re-emission.
+    keep_opacity re-emits the shape's own opacity; a recolored proof is solid.
     """
+    opacity = (shape.metadata or {}).get("opacity") if keep_opacity else None
+    opacity_attr = f' fill-opacity="{opacity:.4g}"' if opacity is not None else ""
     # Original markup only encloses the analyzed area under its own fill rule.
     rule = str((shape.metadata or {}).get("fill-rule") or "").strip().lower()
-    native_attrs = ' fill-rule="evenodd"' if rule == "evenodd" else ""
+    native_attrs = (' fill-rule="evenodd"' if rule == "evenodd" else "") + opacity_attr
     offset = (shape.metadata or {}).get("canvas-offset")
     if offset:
         native_attrs += f' transform="translate({offset[0]:g} {offset[1]:g})"'
@@ -171,7 +176,7 @@ def shape_element_markup(shape: Shape, fill: str, path_precision: int = 3) -> Op
     if not path_d:
         return None
     # Generated paths encode holes as extra subpaths; even-odd makes them render.
-    return f'<path d="{path_d}" fill={_attr(fill)} fill-rule="evenodd" stroke="none"/>'
+    return f'<path d="{path_d}" fill={_attr(fill)} fill-rule="evenodd"{opacity_attr} stroke="none"/>'
 
 
 GOLDEN_RATIO_CONJUGATE = 0.618033988749895
@@ -204,6 +209,16 @@ def _svg_document(width, height, body: str, profile: str, extra_attrs: str = "")
     )
 
 
+def _gradient_defs(shapes: Iterable[Shape]) -> str:
+    """Definitions for every gradient these shapes are filled with, each once."""
+    gradients = [(shape.metadata or {}).get("gradient") for shape in shapes]
+    unique = {gradient.paint_id: gradient for gradient in gradients if gradient is not None}
+    if not unique:
+        return ""
+    lines = "\n".join(f"    {gradient.markup()}" for gradient in unique.values())
+    return f"  <defs>\n{lines}\n  </defs>\n"
+
+
 def _layer_group_markup(
     shapes: List[Shape],
     shape_ids: List[int],
@@ -216,7 +231,7 @@ def _layer_group_markup(
     for shape_id in shape_ids:
         shape = shapes[shape_id]
         fill = get_shape_fill(shape, fallback_color=fill_color) if preserve_original_colors else fill_color
-        markup = shape_element_markup(shape, fill, path_precision)
+        markup = shape_element_markup(shape, fill, path_precision, keep_opacity=preserve_original_colors)
         if markup:
             lines.append(f"    {markup}")
     lines.append("  </g>")
@@ -235,7 +250,8 @@ def build_layered_svg_string(
     profile, path_precision, include_crop_marks = resolve_export_profile(export_profile)
     color_map = build_layer_color_map(coloring.keys())
 
-    body = ""
+    used = [shapes[shape_id] for shape_ids in coloring.values() for shape_id in shape_ids]
+    body = _gradient_defs(used) if preserve_original_colors else ""
     for color_id in sorted(coloring.keys()):
         body += _layer_group_markup(
             shapes,
@@ -327,7 +343,8 @@ def save_layers_to_separate_files(
 
     written = []
     for position, color_id in enumerate(sorted_color_ids, start=1):
-        body = _layer_group_markup(
+        body = _gradient_defs(shapes[sid] for sid in coloring[color_id]) if preserve_original_colors else ""
+        body += _layer_group_markup(
             shapes,
             coloring[color_id],
             layer_name=f"Layer_Color_{color_id}",
@@ -358,12 +375,12 @@ def save_single_layer_file(
     lines = [
         f'<svg width="{svg_width}" height="{svg_height}" viewBox="0 0 {svg_width} {svg_height}" '
         'xmlns="http://www.w3.org/2000/svg">',
-        '  <g id="Single_Clipped_Layer">',
+        _gradient_defs(shapes) + '  <g id="Single_Clipped_Layer">',
     ]
 
     for shape in shapes:
         fill = get_shape_fill(shape, fallback_color="#000000")
-        markup = shape_element_markup(shape, fill)
+        markup = shape_element_markup(shape, fill, keep_opacity=True)
         if markup:
             lines.append(f"    {markup}")
 

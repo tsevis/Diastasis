@@ -142,7 +142,8 @@ def merge_same_color_fragments(
             # (#FF0000 vs #ff0000 vs red) merge; fall back to the raw string
             # for fills we cannot parse so they never collide under one key.
             raw_fill = get_shape_fill(shapes[sid], fallback_color=None)
-            key: object = parse_color(raw_fill) or raw_fill
+            opacity = (shapes[sid].metadata or {}).get("opacity")
+            key: object = (parse_color(raw_fill) or raw_fill, opacity)
             by_fill[key].append(sid)
 
         for fill_ids in by_fill.values():

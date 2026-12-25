@@ -62,6 +62,8 @@ class DiastasisGUI:
         self.flat_min_fragment = tk.StringVar(value="0")
         self.color_tolerance = tk.StringVar(value="0")
         self.unify_plate_colors = tk.BooleanVar(value=False)
+        self.keep_appearance = tk.BooleanVar(value=True)
+        self.overprint = tk.BooleanVar(value=False)
         self.trap_width = tk.StringVar(value="0")
         self.trap_order = tk.StringVar(value="Darker over lighter")
         self.preview_mode = tk.StringVar(value="Original")
@@ -282,6 +284,7 @@ class DiastasisGUI:
         self._apply_non_macos_theme()
 
     def on_algo_change(self):
+        self.algo_guide_label.config(text=gui_tabs.OVERLAID_ALGO_GUIDE[self.algorithm.get()])
         if self.algorithm.get() == "force_k":
             self.num_layers_frame.pack(fill=tk.X, padx=4, pady=(0, 8))
         else:
@@ -666,6 +669,8 @@ class DiastasisGUI:
             color_tolerance=self._safe_float(self.color_tolerance),
             unify_plate_colors=self.unify_plate_colors.get(),
             merge_fragments=self.merge_fragments.get(),
+            overprint=self.overprint.get(),
+            keep_appearance=self.keep_appearance.get(),
             # Trapping only means something with one plate per ink.
             trap_width=self._safe_float(self.trap_width) if mode == "color" else 0.0,
             trap_order="plate" if self.trap_order.get() == "Plate order" else "luminance",
